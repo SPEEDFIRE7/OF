@@ -109,6 +109,13 @@ jobs:
             mv source-flat source
           fi
 
+          # Exclude workflows supplied by the imported source; they require a separate Workflows token permission.
+          # Keep the rest of the source .github directory intact.
+          rm -rf source/.github/workflows
+          if [[ -d source/.github ]] && [[ -z "$(find source/.github -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+            rmdir source/.github
+          fi
+
           test -n "$(find source -mindepth 1 -maxdepth 1 -print -quit)" || {
             echo "::error::The downloaded source is empty."
             exit 1
