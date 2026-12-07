@@ -3,6 +3,8 @@
 #
 add_lunch_combo twrp_X6525B-eng
 add_lunch_combo twrp_X6525B-userdebug
+add_lunch_combo of_X6525B-eng
+add_lunch_combo of_X6525B-userdebug
 
 export FOX_BUILD_DEVICE=X6525B
 export ALLOW_MISSING_DEPENDENCIES=true
