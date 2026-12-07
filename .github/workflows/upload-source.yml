@@ -1,0 +1,156 @@
+name: Upload Source to OF
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_url:
+        description: "Source URL (GitHub repository, Pixeldrain, or direct archive download link)"
+        required: true
+        type: string
+      target_branch:
+        description: "Destination branch in this repository"
+        required: true
+        default: "source"
+        type: string
+      source_branch:
+        description: "GitHub source branch (leave empty to use the repository default)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: upload-source-${{ inputs.target_branch }}
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    runs-on: namespace-profile-speed
+    steps:
+      - name: Prepare tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v git
+          command -v curl
+          command -v python3
+
+      - name: Download or clone source
+        id: source
+        env:
+          SOURCE_URL: ${{ inputs.source_url }}
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/of-source"
+          cd "${RUNNER_TEMP}/of-source"
+
+          URL="$SOURCE_URL"
+          if [[ "$URL" =~ ^https?://(www\.)?pixeldrain\.com/u/([A-Za-z0-9]+) ]]; then
+            URL="https://pixeldrain.com/api/file/${BASH_REMATCH[2]}"
+          elif [[ "$URL" =~ ^https?://(www\.)?pixeldrain\.com/l/([A-Za-z0-9]+) ]]; then
+            echo "::error::Pixeldrain folder/list links are not single archive files. Provide a direct file link."
+            exit 1
+          fi
+
+          if [[ "$URL" =~ ^https?://github\.com/([^/]+)/([^/]+)/?$ ]]; then
+            OWNER="${BASH_REMATCH[1]}"
+            REPO="${BASH_REMATCH[2]}"
+            REPO="${REPO%.git}"
+            if [[ -n "$SOURCE_BRANCH" ]]; then
+              git clone --depth 1 --single-branch --branch "$SOURCE_BRANCH" "https://github.com/$OWNER/$REPO.git" source
+            else
+              git clone --depth 1 "https://github.com/$OWNER/$REPO.git" source
+            fi
+          else
+            curl --fail --location --retry 3 --retry-delay 2 "$URL" --output source-archive
+            mkdir extracted
+            if file source-archive | grep -qi 'Zip archive'; then
+              python3 - source-archive extracted <<'PY'
+          import pathlib, sys, zipfile
+          archive, destination = map(pathlib.Path, sys.argv[1:])
+          root = destination.resolve()
+          with zipfile.ZipFile(archive) as z:
+              for item in z.infolist():
+                  target = (destination / item.filename).resolve()
+                  if target != root and root not in target.parents:
+                      raise SystemExit(f"Unsafe archive path: {item.filename}")
+              z.extractall(destination)
+          PY
+            elif file source-archive | grep -Eqi 'gzip compressed|POSIX tar archive|XZ compressed'; then
+              python3 - source-archive extracted <<'PY'
+          import pathlib, sys, tarfile
+          archive, destination = map(pathlib.Path, sys.argv[1:])
+          root = destination.resolve()
+          with tarfile.open(archive, "r:*") as t:
+              for item in t.getmembers():
+                  target = (destination / item.name).resolve()
+                  if target != root and root not in target.parents:
+                      raise SystemExit(f"Unsafe archive path: {item.name}")
+              t.extractall(destination, filter="data")
+          PY
+            else
+              echo "::error::Unsupported source. Use a GitHub repository URL or a direct ZIP/TAR archive link."
+              exit 1
+            fi
+            mv extracted source
+          fi
+
+          # Flatten a single enclosing directory so the source lands at repository root.
+          shopt -s dotglob nullglob
+          entries=(source/*)
+          if [[ ${#entries[@]} -eq 1 && -d "${entries[0]}" ]]; then
+            inner="${entries[0]}"
+            mkdir source-flat
+            cp -a "$inner"/. source-flat/
+            rm -rf source
+            mv source-flat source
+          fi
+
+          test -n "$(find source -mindepth 1 -maxdepth 1 -print -quit)" || {
+            echo "::error::The downloaded source is empty."
+            exit 1
+          }
+
+      - name: Prepare destination branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          mkdir -p "${RUNNER_TEMP}/of-destination"
+          cd "${RUNNER_TEMP}/of-destination"
+          git init
+          git branch -M "$TARGET_BRANCH"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          if git ls-remote --exit-code --heads origin "$TARGET_BRANCH" >/dev/null 2>&1; then
+            git fetch --depth 1 origin "$TARGET_BRANCH"
+            git reset --hard FETCH_HEAD
+          fi
+
+          # Preserve this importer workflow when replacing the repository contents.
+          mkdir -p .github/workflows
+          if [[ -f "${GITHUB_WORKSPACE}/.github/workflows/upload-source.yml" ]]; then
+            cp "${GITHUB_WORKSPACE}/.github/workflows/upload-source.yml" .github/workflows/upload-source.yml
+          fi
+
+          # Replace source files while retaining the importer workflow and Git metadata.
+          find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .github -exec rm -rf -- {} +
+          find .github -mindepth 1 -maxdepth 1 ! -name workflows -exec rm -rf -- {} + 2>/dev/null || true
+          find .github/workflows -mindepth 1 -maxdepth 1 ! -name upload-source.yml -exec rm -rf -- {} + 2>/dev/null || true
+          cp -a "${RUNNER_TEMP}/of-source/source"/. .
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "Import source from workflow input"
+          git push --force origin "HEAD:refs/heads/$TARGET_BRANCH"
