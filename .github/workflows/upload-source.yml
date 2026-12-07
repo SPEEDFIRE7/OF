@@ -130,15 +130,20 @@ jobs:
           git branch -M "$TARGET_BRANCH"
           git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
 
+          # Start a new destination branch from main so the importer workflow is retained.
           if git ls-remote --exit-code --heads origin "$TARGET_BRANCH" >/dev/null 2>&1; then
             git fetch --depth 1 origin "$TARGET_BRANCH"
             git reset --hard FETCH_HEAD
+          else
+            git fetch --depth 1 origin main
+            git checkout -b "$TARGET_BRANCH" FETCH_HEAD
           fi
 
-          # Preserve this importer workflow when replacing the repository contents.
+          # Keep the importer workflow even when the imported source has its own .github folder.
           mkdir -p .github/workflows
-          if [[ -f "${GITHUB_WORKSPACE}/.github/workflows/upload-source.yml" ]]; then
-            cp "${GITHUB_WORKSPACE}/.github/workflows/upload-source.yml" .github/workflows/upload-source.yml
+          if ! git cat-file -e HEAD:.github/workflows/upload-source.yml 2>/dev/null; then
+            echo "::error::Importer workflow is missing from the destination branch."
+            exit 1
           fi
 
           # Replace source files while retaining the importer workflow and Git metadata.
