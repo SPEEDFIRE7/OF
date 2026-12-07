@@ -5,6 +5,11 @@
 
 LOCAL_PATH := device/infinix/X6525B
 
+# Treble: single source of ro.treble.enabled (generated from PRODUCT_FULL_TREBLE).
+# Same as the working TWRP build (ro.product.first_api_level=32).
+PRODUCT_SHIPPING_API_LEVEL := 32
+PRODUCT_FULL_TREBLE_OVERRIDE := true
+
 # Dynamic partitions / Virtual A/B
 PRODUCT_USE_DYNAMIC_PARTITIONS := true
 PRODUCT_VIRTUAL_AB_OTA := true
