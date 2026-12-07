@@ -105,7 +105,6 @@ PLATFORM_VERSION := 16.1.0
 # ---------------------------------------------------------------
 # Dynamic partitions / Virtual A/B (as in the working TWRP build)
 # ---------------------------------------------------------------
-PRODUCT_USE_DYNAMIC_PARTITIONS := true
 BOARD_BUILD_SUPER_IMAGE_BY_DEFAULT := false
 
 # Metadata + encryption (FBE v2 with metadata encryption, Trustonic TEE)
